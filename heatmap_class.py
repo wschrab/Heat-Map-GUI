@@ -9,7 +9,7 @@ class HeatmapGUI:
     def __init__(self, rows=10, cols=10):
         self.rows = rows
         self.cols = cols
-        self.grid = np.random.rand(rows, cols) * 100
+        self.grid = np.random.uniform(0, 100, (rows, cols)) # Generate random values 0-100 over the whole grid
         self.sensor_mask = np.zeros((rows,cols), dtype=bool)
 
         # Simulation setup
@@ -303,7 +303,6 @@ class HeatmapGUI:
         self.total_iter += 1
         self.update_iterations()
         self.update_heatmap()
-
     
     # Clear the whole grid, except for points with sensors
     def clear_grid(self):
