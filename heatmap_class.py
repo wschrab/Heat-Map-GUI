@@ -208,7 +208,7 @@ class HeatmapGUI:
         self.delay_entry.grid(row=1, column=1, padx=5, sticky="w")
 
         tk.Button(sim_frame, text="Run", command=self.run_simulation).grid(row=2, column=0, columnspan=2, pady=5, padx=5, sticky="nsew")
-        tk.Checkbutton(sim_frame, text="Run Constantly?", variable=self.run_checkbox_var, command=self.run_simulation).grid(row=3, column=0, columnspan=2, sticky="nsew")
+        tk.Checkbutton(sim_frame, text="Run Constantly?", variable=self.run_checkbox_var, command=self.on_checkbox_toggle).grid(row=3, column=0, columnspan=2, sticky="nsew")
 
         self.iteration_count = tk.Label(sim_frame, text=(f"Total Iterations: {self.sim.total_iter}"), bg="white")
         self.iteration_count.grid(row=4, column=0, columnspan=2, padx=5, pady=5, sticky="nsew")
@@ -311,6 +311,15 @@ class HeatmapGUI:
         self.update_heatmap()
         self.update_sensor_panel()
 
+    def on_checkbox_toggle(self):
+        if self.run_checkbox_var.get():
+            # If checked, start running constantly (if not already running)
+            if not self.is_sim_running:
+                self.run_simulation()
+        else:
+            # If unchecked, immediately flag the simulation to stop
+            self.is_sim_running = False
+
     # --- Simulation loop (stays in GUI because of Tkinter's .after) ---
     def run_simulation(self):
         if self.is_sim_running:
@@ -322,9 +331,15 @@ class HeatmapGUI:
             print("Invalid iteration values")
             return
         self.current_iter = 0
+        
+        self.is_sim_running = True
         self.step_simulation()
 
     def step_simulation(self):
+        # If simulation was stopped (unchecking continuosly running box), abort loop
+        if not self.is_sim_running:
+            return
+
         try:
             self.delay = int(self.delay_entry.get())
         except ValueError:
