@@ -17,6 +17,17 @@ class HeatSimulation:
         self.insulator_mask = np.zeros((rows,cols), dtype=bool)
         self.total_iter = 0
 
+    def resize_grid(self, new_rows, new_cols):
+        self.rows = new_rows
+        self.cols = new_cols
+        
+        # Rebuild the grid and masks from scratch
+        self.grid = np.random.rand(new_rows, new_cols) * 100
+        self.sensor_mask = np.zeros((new_rows, new_cols), dtype=bool)
+        self.insulator_mask = np.zeros((new_rows, new_cols), dtype=bool)
+        
+        self.total_iter = 0
+
     def smooth_grid(self):
         # Force insulators to be NaN so neighbors ignore them during averaging
         self.grid[self.insulator_mask] = np.nan
@@ -121,7 +132,7 @@ class HeatmapGUI:
         self.heatmap_frame.grid_columnconfigure(0, weight=1)
 
         # Control Frame Weights
-        for i in range(6):
+        for i in range(7):
             self.control_frame.grid_rowconfigure(i, weight=1)
         self.control_frame.grid_columnconfigure(0, weight=1)
         self.control_frame.grid_columnconfigure(1, weight=1)
@@ -169,6 +180,7 @@ class HeatmapGUI:
         self._build_action_buttons()
         self._build_simulation_panel()
         self._build_sensor_panel()
+        self._build_grid_setup_panel()
     
     def _build_color_limit_panel(self):
         self.temp_minmax_control = tk.Frame(self.control_frame, bg="green")
@@ -248,6 +260,25 @@ class HeatmapGUI:
         self.sensor_panel = tk.Frame(self.sensor_frame)
         self.sensor_panel.grid(row=2, column=0, pady=10, sticky="n")
     
+    def _build_grid_setup_panel(self):
+        grid_frame = tk.LabelFrame(self.control_frame, text="Grid Settings")
+        grid_frame.grid(row=6, column=0, columnspan=2, sticky="nsew", padx=5, pady=5)
+        
+        # Row input
+        tk.Label(grid_frame, text="Rows:").grid(row=0, column=0, padx=5, pady=5)
+        self.row_entry = tk.Entry(grid_frame, width=5)
+        self.row_entry.insert(0, str(self.sim.rows))
+        self.row_entry.grid(row=0, column=1, padx=5, pady=5)
+
+        # Col input
+        tk.Label(grid_frame, text="Cols:").grid(row=0, column=2, padx=5, pady=5)
+        self.col_entry = tk.Entry(grid_frame, width=5)
+        self.col_entry.insert(0, str(self.sim.cols))
+        self.col_entry.grid(row=0, column=3, padx=5, pady=5)
+
+        # Apply button
+        tk.Button(grid_frame, text="Resize", command=self.apply_grid_resize).grid(row=0, column=4, padx=10, pady=5)
+
     def on_hover(self, event):
         if event.xdata is None or event.ydata is None:
             return
@@ -314,6 +345,31 @@ class HeatmapGUI:
     def apply_interpolation(self, *args):
         self.im.set_interpolation(self.interpolation_var.get())
         self.canvas.draw()
+
+    def apply_grid_resize(self):
+        try:
+            new_rows = int(self.row_entry.get())
+            new_cols = int(self.col_entry.get())
+            if new_rows <= 0 or new_cols <= 0:
+                print("Dimensions must be greater than zero.")
+                return
+        except ValueError:
+            print("Invalid dimensions. Please enter integers.")
+            return
+            
+        # Update the math backend
+        self.sim.resize_grid(new_rows, new_cols)
+        
+        # Tell Matplotlib the array size has physically changed boundaries
+        # Extent mapping format is [Left, Right, Bottom, Top]
+        self.im.set_extent([-0.5, new_cols - 0.5, new_rows - 0.5, -0.5])
+        self.ax.set_xlim(-0.5, new_cols - 0.5)
+        self.ax.set_ylim(new_rows - 0.5, -0.5)
+        
+        # Update the UI to reflect the wiped, resized grid
+        self.update_iterations()
+        self.update_sensor_panel()
+        self.update_heatmap()
 
     # --- Wrapper methods to talk to the backend ---
     def randomize_grid(self):
