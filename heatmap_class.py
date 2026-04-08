@@ -276,27 +276,34 @@ class HeatmapGUI:
         self.update_iterations()
         self.update_heatmap()
 
-    # Smooth grid using simple neighbor averaging
+    # Smooth grid using numpy vectorization
     def smooth_grid(self):
-        new_grid = np.copy(self.grid)
-        for i in range(self.rows):
-            for j in range(self.cols):
-                if self.sensor_mask[i,j]:
-                    continue
-                neighbors = [self.grid[i,j]]
-                if i > 0:
-                    neighbors.append(self.grid[i-1,j])
-                if i < self.rows-1:
-                    neighbors.append(self.grid[i+1,j])
-                if j > 0:
-                    neighbors.append(self.grid[i,j-1])
-                if j < self.cols-1:
-                    neighbors.append(self.grid[i,j+1])
-                new_grid[i,j] = np.nanmean(neighbors)
+        # Create empty arrays filled with NaNs for our directional shifts
+        up = np.full_like(self.grid, np.nan)
+        down = np.full_like(self.grid, np.nan)
+        left = np.full_like(self.grid, np.nan)
+        right = np.full_like(self.grid, np.nan)
+
+        # Shift the grid in each direction using slicing
+        up[1:, :] = self.grid[:-1, :]       # Shift down (simulates looking up)
+        down[:-1, :] = self.grid[1:, :]     # Shift up (simulates looking down)
+        left[:, 1:] = self.grid[:, :-1]     # Shift right (simulates looking left)
+        right[:, :-1] = self.grid[:, 1:]    # Shift left (simulates looking right)
+
+        # Stack the center and all shifted grids into a 3D array
+        stacked_grids = np.stack([self.grid, up, down, left, right])
+
+        # Calculate the mean across the depth (axis=0), ignoring NaNs
+        new_grid = np.nanmean(stacked_grids, axis=0)
+
+        # Re-apply the sensor values so they aren't overwritten by the smoothing
+        new_grid[self.sensor_mask] = self.grid[self.sensor_mask]
+
         self.grid = new_grid
         self.total_iter += 1
         self.update_iterations()
         self.update_heatmap()
+
     
     # Clear the whole grid, except for points with sensors
     def clear_grid(self):
