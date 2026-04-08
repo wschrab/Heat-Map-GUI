@@ -5,27 +5,76 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import tkinter as tk
 
-class HeatmapGUI:
+# ==========================================
+# BACKEND: Simulation Logic (No GUI code here)
+# ==========================================
+class HeatSimulation:
     def __init__(self, rows=10, cols=10):
         self.rows = rows
         self.cols = cols
-        self.grid = np.random.uniform(0, 100, (rows, cols)) # Generate random values 0-100 over the whole grid
-        self.sensor_mask = np.zeros((rows,cols), dtype=bool)
-
-        # Simulation setup
+        self.grid = np.random.rand(rows, cols) * 100
+        self.sensor_mask = np.zeros((rows, cols), dtype=bool)
         self.total_iter = 0
+
+    def smooth_grid(self):
+        # Vectorized smoothing using array shifting
+        up = np.full_like(self.grid, np.nan)
+        down = np.full_like(self.grid, np.nan)
+        left = np.full_like(self.grid, np.nan)
+        right = np.full_like(self.grid, np.nan)
+
+        up[1:, :] = self.grid[:-1, :]
+        down[:-1, :] = self.grid[1:, :]
+        left[:, 1:] = self.grid[:, :-1]
+        right[:, :-1] = self.grid[:, 1:]
+
+        stacked_grids = np.stack([self.grid, up, down, left, right])
+        new_grid = np.nanmean(stacked_grids, axis=0)
+
+        # Re-apply sensor values
+        new_grid[self.sensor_mask] = self.grid[self.sensor_mask]
+
+        self.grid = new_grid
+        self.total_iter += 1
+
+    def randomize_grid(self):
+        self.grid[~self.sensor_mask] = np.random.rand(np.sum(~self.sensor_mask)) * 100
+        self.total_iter = 0
+
+    def clear_grid(self):
+        self.grid[~self.sensor_mask] = np.nan
+        self.total_iter = 0
+
+    def reset_sensors(self):
+        self.sensor_mask[:, :] = False
+
+    def toggle_sensor(self, i, j):
+        if 0 <= i < self.rows and 0 <= j < self.cols:
+            self.sensor_mask[i, j] = not self.sensor_mask[i, j]
+
+    def set_sensor_temp(self, i, j, temp):
+        if self.sensor_mask[i, j]:
+            self.grid[i, j] = temp
+
+# ==========================================
+# FRONTEND: Tkinter/Matplotlib UI
+# ==========================================
+class HeatmapGUI:
+    def __init__(self, simulation_backend):
+        # Attach the backend simulation to the GUI
+        self.sim = simulation_backend
+
+        # Simulation running state
         self.current_iter = 0
-        self.iteration_count = 0
         self.is_sim_running = False
         
-        #Tkinter root
+        # Tkinter root
         self.root = tk.Tk()
         self.root.title("Interactive Heatmap")
 
-        # Allow the user to choose interpolation method
-        self.interpolation_options = ['nearest', 'bilinear', 'bicubic', 'gaussian']
+        self.interpolation_options = ['nearest', 'bilinear', 'bicubic', 'gaussian'] # Not yet implemented
         self.interpolation_var = tk.StringVar(self.root)
-        self.interpolation_var.set(self.interpolation_options[0]) # Sets the default value to nearest
+        self.interpolation_var.set(self.interpolation_options[0])
 
         self._build_main_layout()
         self._setup_matplotlib_plot()
@@ -46,10 +95,10 @@ class HeatmapGUI:
         self.control_frame.grid(row=1, column=0, sticky="nsew")
         
         # === Configure root resizing ===
-        self.root.grid_rowconfigure(0, weight=3)       # row expands vertically
+        self.root.grid_rowconfigure(0, weight=3)
         self.root.grid_rowconfigure(1, weight=1)
-        self.root.grid_columnconfigure(0, weight=3)    # heatmap takes 3x space
-        self.root.grid_columnconfigure(1, weight=0)    # controls take 1x space
+        self.root.grid_columnconfigure(0, weight=3)
+        self.root.grid_columnconfigure(1, weight=0)
         self.root.grid_columnconfigure(2, weight=1)
 
         # === Configure internal frames to expand ===
@@ -57,11 +106,8 @@ class HeatmapGUI:
         self.heatmap_frame.grid_columnconfigure(0, weight=1)
 
         # Control Frame Weights
-        self.control_frame.grid_rowconfigure(0, weight=1)
-        self.control_frame.grid_rowconfigure(1, weight=1)
-        self.control_frame.grid_rowconfigure(2, weight=1)
-        self.control_frame.grid_rowconfigure(3, weight=1)
-        self.control_frame.grid_rowconfigure(4, weight=1)
+        for i in range(5):
+            self.control_frame.grid_rowconfigure(i, weight=1)
         self.control_frame.grid_columnconfigure(0, weight=1)
         self.control_frame.grid_columnconfigure(1, weight=1)
 
@@ -79,9 +125,11 @@ class HeatmapGUI:
         # Matplotlib figure setup
         self.fig, self.ax = plt.subplots()
         self.colors = ['blue','cyan','yellow','orange','red']
-        self.cmap   = LinearSegmentedColormap.from_list('custom_heat', self.colors)
-        self.cmap.set_bad(color='lightgray') # invalid cells show as grey
-        self.im = self.ax.imshow(self.grid, cmap=self.cmap, interpolation=self.interpolation_var.get(), vmin=0, vmax=100)
+        self.cmap = LinearSegmentedColormap.from_list('custom_heat', self.colors)
+        self.cmap.set_bad(color='lightgray')
+        
+        # Pull grid from simulation backend
+        self.im = self.ax.imshow(self.sim.grid, cmap=self.cmap, interpolation=self.interpolation_var.get(), vmin=0, vmax=100)
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.heatmap_frame)
         self.canvas.get_tk_widget().grid(row=0, column=0, sticky="nsew")
@@ -111,14 +159,8 @@ class HeatmapGUI:
         self.temp_minmax_control.grid(row=0, column=0, sticky="nsew")
 
         self.temp_minmax_control.grid_rowconfigure(0, weight=1)
-
-        self.temp_minmax_control.grid_columnconfigure(0, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(1, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(2, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(3, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(4, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(5, weight=1)
-        self.temp_minmax_control.grid_columnconfigure(6, weight=1)
+        for i in range(7):
+            self.temp_minmax_control.grid_columnconfigure(i, weight=1)
 
         tk.Label(self.temp_minmax_control, text="Min:").grid(row=0, column=0, padx=5, sticky="e")
         self.min_entry = tk.Entry(self.temp_minmax_control, width=5)
@@ -138,17 +180,10 @@ class HeatmapGUI:
         interp_menu.grid(row=0, column=6, padx=5, sticky="w")
 
     def _build_action_buttons(self):
-        smooth_btn = tk.Button(self.control_frame, text="Smooth", command=self.smooth_grid)
-        smooth_btn.grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
-
-        random_btn = tk.Button(self.control_frame, text="Randomize", command=self.randomize_grid)
-        random_btn.grid(row=2, column=0, sticky="nsew", padx=5, pady=5)
-
-        self.clear_button = tk.Button(self.control_frame, text="Clear Grid", command=self.clear_grid)
-        self.clear_button.grid(row=3, column=0, sticky="nsew", padx=5, pady=5)
-
-        reset_btn = tk.Button(self.control_frame, text="Reset Sensors", command=self.reset_sensors)
-        reset_btn.grid(row=4, column=0, sticky="nsew", padx=5, pady=5)
+        tk.Button(self.control_frame, text="Smooth", command=self.smooth_grid).grid(row=1, column=0, sticky="nsew", padx=5, pady=5)
+        tk.Button(self.control_frame, text="Randomize", command=self.randomize_grid).grid(row=2, column=0, sticky="nsew", padx=5, pady=5)
+        tk.Button(self.control_frame, text="Clear Grid", command=self.clear_grid).grid(row=3, column=0, sticky="nsew", padx=5, pady=5)
+        tk.Button(self.control_frame, text="Reset Sensors", command=self.reset_sensors).grid(row=4, column=0, sticky="nsew", padx=5, pady=5)
 
     def _build_simulation_panel(self):
         self.run_checkbox_var = tk.BooleanVar()
@@ -157,12 +192,8 @@ class HeatmapGUI:
         sim_frame = tk.LabelFrame(self.control_frame, text="Simulation")
         sim_frame.grid(row=0, column=1, rowspan=5, sticky="nsew", padx=5, pady=5)
 
-        sim_frame.grid_rowconfigure(0, weight=1)
-        sim_frame.grid_rowconfigure(1, weight=1)
-        sim_frame.grid_rowconfigure(2, weight=1)
-        sim_frame.grid_rowconfigure(3, weight=1)
-        sim_frame.grid_rowconfigure(4, weight=1)
-
+        for i in range(5):
+            sim_frame.grid_rowconfigure(i, weight=1)
         sim_frame.grid_columnconfigure(0, weight=1)
         sim_frame.grid_columnconfigure(1, weight=1)
 
@@ -176,23 +207,19 @@ class HeatmapGUI:
         self.delay_entry.insert(0, "200")
         self.delay_entry.grid(row=1, column=1, padx=5, sticky="w")
 
-        run_btn = tk.Button(sim_frame, text="Run", command=self.run_simulation)
-        run_btn.grid(row=2, column=0, columnspan=2, pady=5, padx=5, sticky="nsew")
+        tk.Button(sim_frame, text="Run", command=self.run_simulation).grid(row=2, column=0, columnspan=2, pady=5, padx=5, sticky="nsew")
+        tk.Checkbutton(sim_frame, text="Run Constantly?", variable=self.run_checkbox_var, command=self.run_simulation).grid(row=3, column=0, columnspan=2, sticky="nsew")
 
-        self.run_checkbox = tk.Checkbutton(sim_frame, text="Run Constantly?", variable=self.run_checkbox_var, command=self.run_simulation)
-        self.run_checkbox.grid(row=3, column=0, columnspan=2, sticky="nsew")
-
-        self.iteration_count = tk.Label(sim_frame, text=(f"Total Iterations: {self.total_iter}"), bg="white")
+        self.iteration_count = tk.Label(sim_frame, text=(f"Total Iterations: {self.sim.total_iter}"), bg="white")
         self.iteration_count.grid(row=4, column=0, columnspan=2, padx=5, pady=5, sticky="nsew")
 
     def _build_sensor_panel(self):
         # sensor_frame houses the control sensor panel and the label and apply button
         # sensor_panel is the control sensor panel and only contains sensors and temperatures
-        self.sensor_temp_label = tk.Label(self.sensor_frame, text="Sensor Temperatures", font=("Arial", 12, "bold")).grid(row=0, column=0, pady=5, padx=5)
+        tk.Label(self.sensor_frame, text="Sensor Temperatures", font=("Arial", 12, "bold")).grid(row=0, column=0, pady=5, padx=5)
         self.sensor_entries = {}
 
-        self.apply_sensor_button = tk.Button(self.sensor_frame, text="Apply Sensor Temps", command=self.apply_sensor_temps)
-        self.apply_sensor_button.grid(row=1, column=0, pady=5)
+        tk.Button(self.sensor_frame, text="Apply Sensor Temps", command=self.apply_sensor_temps).grid(row=1, column=0, pady=5)
 
         self.sensor_panel = tk.Frame(self.sensor_frame)
         self.sensor_panel.grid(row=2, column=0, pady=10, sticky="n")
@@ -202,31 +229,35 @@ class HeatmapGUI:
             return
         i = int(round(event.ydata))
         j = int(round(event.xdata))
-        if (0 <= i < self.rows and 0 <= j < self.cols): # Only react inside the heatmap axes
-            temp = self.grid[i,j]
-            # Update a label with temperature
+        if 0 <= i < self.sim.rows and 0 <= j < self.sim.cols:
+            temp = self.sim.grid[i,j]
             self.hover_label.config(text=f"Row {i}, Col {j}: {temp:.2f}°C")
 
-    def update_all(self):
-        self.update_iterations()
-        self.update_heatmap()
-        self.update_sensor_panel()
+    def update_iterations(self):
+        self.iteration_count.config(text=f"Iterations: {self.sim.total_iter}")
+
+    def update_heatmap(self):
+        self.im.set_data(self.sim.grid)
+        ys, xs = np.where(self.sim.sensor_mask)
+        if len(xs) > 0:
+            self.sensor_scatter.set_offsets(np.c_[xs, ys])
+        else:
+            self.sensor_scatter.set_offsets(np.empty((0, 2)))
+        self.canvas.draw()
 
     def update_sensor_panel(self):
-        # Clear old widgets
         for widget in self.sensor_panel.winfo_children():
             widget.destroy()
         self.sensor_entries.clear()
 
-        # Re-populate with current sensors
-        sensor_positions = np.argwhere(self.sensor_mask)
+        sensor_positions = np.argwhere(self.sim.sensor_mask)
         for (i, j) in sensor_positions:
             frame = tk.Frame(self.sensor_panel)
             frame.pack(pady=2, anchor="w")
 
             tk.Label(frame, text=f"({i},{j})").pack(side="left", padx=5)
             entry = tk.Entry(frame, width=6)
-            entry.insert(0, f"{self.grid[i,j]:.1f}")
+            entry.insert(0, f"{self.sim.grid[i,j]:.1f}")
             entry.pack(side="left")
             self.sensor_entries[(i,j)] = entry
 
@@ -234,86 +265,40 @@ class HeatmapGUI:
         for (i, j), entry in self.sensor_entries.items():
             try:
                 val = float(entry.get())
-                self.grid[i,j] = val
+                self.sim.set_sensor_temp(i, j, val)
             except ValueError:
                 print(f"Invalid input for sensor ({i},{j})")
         self.update_heatmap()
-    
-    def update_iterations(self):
-        self.iteration_count.config(text=f"Iterations: {self.total_iter}")
 
-    def update_heatmap(self):
-        # Example: randomize grid values
-        self.im.set_data(self.grid)
-        ys, xs = np.where(self.sensor_mask)
-        if len(xs) > 0:
-            self.sensor_scatter.set_offsets(np.c_[xs, ys])
-        else:
-            self.sensor_scatter.set_offsets(np.empty((0, 2)))
-        self.canvas.draw()
-
-    # Update colormap limits
     def apply_clim(self):
         try:
-            new_min = float(self.min_entry.get())
-            new_max = float(self.max_entry.get())
-            self.im.set_clim(vmin=new_min, vmax=new_max)
+            self.im.set_clim(vmin=float(self.min_entry.get()), vmax=float(self.max_entry.get()))
             self.canvas.draw()
         except ValueError:
             print("Please enter valid numbers.")
 
-    # Apply interpolation after selecting method
     def apply_interpolation(self, *args):
-        new_method = self.interpolation_var.get()
-        self.im.set_interpolation(new_method)
+        self.im.set_interpolation(self.interpolation_var.get())
         self.canvas.draw()
 
-    # Randomize grid values
+    # --- Wrapper methods to talk to the backend ---
     def randomize_grid(self):
-        # Randomize only non-sensor cells
-        self.grid[~self.sensor_mask] = np.random.rand(np.sum(~self.sensor_mask)) * 100
-        self.total_iter = 0
+        self.sim.randomize_grid()
         self.update_iterations()
         self.update_heatmap()
 
-    # Smooth grid using numpy vectorization
     def smooth_grid(self):
-        # Create empty arrays filled with NaNs for our directional shifts
-        up = np.full_like(self.grid, np.nan)
-        down = np.full_like(self.grid, np.nan)
-        left = np.full_like(self.grid, np.nan)
-        right = np.full_like(self.grid, np.nan)
-
-        # Shift the grid in each direction using slicing
-        up[1:, :] = self.grid[:-1, :]       # Shift down (simulates looking up)
-        down[:-1, :] = self.grid[1:, :]     # Shift up (simulates looking down)
-        left[:, 1:] = self.grid[:, :-1]     # Shift right (simulates looking left)
-        right[:, :-1] = self.grid[:, 1:]    # Shift left (simulates looking right)
-
-        # Stack the center and all shifted grids into a 3D array
-        stacked_grids = np.stack([self.grid, up, down, left, right])
-
-        # Calculate the mean across the depth (axis=0), ignoring NaNs
-        new_grid = np.nanmean(stacked_grids, axis=0)
-
-        # Re-apply the sensor values so they aren't overwritten by the smoothing
-        new_grid[self.sensor_mask] = self.grid[self.sensor_mask]
-
-        self.grid = new_grid
-        self.total_iter += 1
+        self.sim.smooth_grid()
         self.update_iterations()
         self.update_heatmap()
     
-    # Clear the whole grid, except for points with sensors
     def clear_grid(self):
-        self.grid[~self.sensor_mask] = np.nan
-        self.total_iter = 0
+        self.sim.clear_grid()
         self.update_iterations()
         self.update_heatmap()
 
-    # Reset the sensor mask
     def reset_sensors(self):
-        self.sensor_mask[:, :] = False  # assuming you have a boolean array like sensor_mask
+        self.sim.reset_sensors()
         self.update_heatmap()
         self.update_sensor_panel()
 
@@ -322,12 +307,11 @@ class HeatmapGUI:
             return
         i = int(round(event.ydata))
         j = int(round(event.xdata))
-        if (0 <= i < self.rows and 0 <= j < self.cols):
-            self.sensor_mask[i,j] = not self.sensor_mask[i,j]
-            self.update_heatmap()
-            self.update_sensor_panel()
+        self.sim.toggle_sensor(i, j)
+        self.update_heatmap()
+        self.update_sensor_panel()
 
-    # ---------------- Simulation ----------------
+    # --- Simulation loop (stays in GUI because of Tkinter's .after) ---
     def run_simulation(self):
         if self.is_sim_running:
             print("Simulation is already running.")
@@ -344,19 +328,25 @@ class HeatmapGUI:
         try:
             self.delay = int(self.delay_entry.get())
         except ValueError:
-            print("Invalid delay value\n")
-            print("Delay set to 200 ms")
-            delay = 200 # Default delay is entry is bad
-            return
+            print("Invalid delay value. Set to 200 ms.")
+            self.delay = 200
         
-        is_constant_run=self.run_checkbox_var.get()
+        is_constant_run = self.run_checkbox_var.get()
 
         if self.current_iter < self.iterations or is_constant_run:
             self.is_sim_running = True
-            self.smooth_grid()  # one step
+            self.smooth_grid()
             self.current_iter += 1
             self.root.after(self.delay, self.step_simulation)
         else:
             self.is_sim_running = False
 
-HeatmapGUI()
+# ==========================================
+# EXECUTION
+# ==========================================
+if __name__ == "__main__":
+    # 1. Create the backend
+    sim_backend = HeatSimulation(rows=15, cols=15)
+    
+    # 2. Pass it into the frontend
+    app = HeatmapGUI(sim_backend)
