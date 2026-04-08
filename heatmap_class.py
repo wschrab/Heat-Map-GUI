@@ -14,9 +14,13 @@ class HeatSimulation:
         self.cols = cols
         self.grid = np.random.rand(rows, cols) * 100
         self.sensor_mask = np.zeros((rows, cols), dtype=bool)
+        self.insulator_mask = np.zeros((rows,cols), dtype=bool)
         self.total_iter = 0
 
     def smooth_grid(self):
+        # Force insulators to be NaN so neighbors ignore them during averaging
+        self.grid[self.insulator_mask] = np.nan
+
         # Vectorized smoothing using array shifting
         up = np.full_like(self.grid, np.nan)
         down = np.full_like(self.grid, np.nan)
@@ -33,6 +37,7 @@ class HeatSimulation:
 
         # Re-apply sensor values
         new_grid[self.sensor_mask] = self.grid[self.sensor_mask]
+        new_grid[self.insulator_mask] = np.nan
 
         self.grid = new_grid
         self.total_iter += 1
@@ -42,6 +47,7 @@ class HeatSimulation:
         self.total_iter = 0
 
     def clear_grid(self):
+        self.insulator_mask[:,:] = False
         self.grid[~self.sensor_mask] = np.nan
         self.total_iter = 0
 
@@ -55,6 +61,15 @@ class HeatSimulation:
     def set_sensor_temp(self, i, j, temp):
         if self.sensor_mask[i, j]:
             self.grid[i, j] = temp
+
+    def toggle_insulator(self, i, j):
+        if 0 <= i < self.rows and 0 <= j < self.cols:
+            self.insulator_mask[i, j] = not self.insulator_mask[i, j]
+            # Don't allow a cell to be a sensor and an insulator
+            if not self.sensor_mask[i, j]:
+                self.grid[i,j] = np.nan
+            else:
+                self.grid[i,j] = 20.0
 
 # ==========================================
 # FRONTEND: Tkinter/Matplotlib UI
@@ -106,7 +121,7 @@ class HeatmapGUI:
         self.heatmap_frame.grid_columnconfigure(0, weight=1)
 
         # Control Frame Weights
-        for i in range(5):
+        for i in range(6):
             self.control_frame.grid_rowconfigure(i, weight=1)
         self.control_frame.grid_columnconfigure(0, weight=1)
         self.control_frame.grid_columnconfigure(1, weight=1)
@@ -138,13 +153,14 @@ class HeatmapGUI:
         self.cbar = self.fig.colorbar(self.im, ax=self.ax)
         self.cbar.set_label("Temperature (°)")
 
-        # Setup sensors
-        # Initial scatter for sensors (empty)
+        # Setup sensors and insulators
+        # Initial scatter (empty)
         self.sensor_scatter = self.ax.scatter([], [], c='black', s=50)
+        self.insulator_scatter = self.ax.scatter([], [], c='white', marker='s', s=80, edgecolors='black')
 
     def _bind_events(self):
         # Bind click to place sensors
-        self.canvas.mpl_connect('button_press_event', self.place_sensor)
+        self.canvas.mpl_connect('button_press_event', self.on_canvas_click)
         # Bind hover to temp display
         self.canvas.mpl_connect("motion_notify_event", self.on_hover)
 
@@ -184,6 +200,14 @@ class HeatmapGUI:
         tk.Button(self.control_frame, text="Randomize", command=self.randomize_grid).grid(row=2, column=0, sticky="nsew", padx=5, pady=5)
         tk.Button(self.control_frame, text="Clear Grid", command=self.clear_grid).grid(row=3, column=0, sticky="nsew", padx=5, pady=5)
         tk.Button(self.control_frame, text="Reset Sensors", command=self.reset_sensors).grid(row=4, column=0, sticky="nsew", padx=5, pady=5)
+
+        self.click_mode = tk.StringVar(value="sensor")
+
+        mode_frame = tk.LabelFrame(self.control_frame, text="Click Mode")
+        mode_frame.grid(row=5, column=0, sticky="nsew", padx=5, pady=5)
+        
+        tk.Radiobutton(mode_frame, text="Place Sensor", variable=self.click_mode, value="sensor").pack(side="left", padx=5)
+        tk.Radiobutton(mode_frame, text="Place Insulator", variable=self.click_mode, value="insulator").pack(side="left", padx=5)
 
     def _build_simulation_panel(self):
         self.run_checkbox_var = tk.BooleanVar()
@@ -238,11 +262,21 @@ class HeatmapGUI:
 
     def update_heatmap(self):
         self.im.set_data(self.sim.grid)
+
+        # Update Sensors
         ys, xs = np.where(self.sim.sensor_mask)
         if len(xs) > 0:
             self.sensor_scatter.set_offsets(np.c_[xs, ys])
         else:
             self.sensor_scatter.set_offsets(np.empty((0, 2)))
+
+        # Update Insulators
+        yi, xi = np.where(self.sim.insulator_mask)
+        if len(xi) > 0:
+            self.insulator_scatter.set_offsets(np.c_[xi,yi])
+        else:
+            self.insulator_scatter.set_offsets(np.empty((0,2)))
+
         self.canvas.draw()
 
     def update_sensor_panel(self):
@@ -302,14 +336,20 @@ class HeatmapGUI:
         self.update_heatmap()
         self.update_sensor_panel()
 
-    def place_sensor(self, event):
+    def on_canvas_click(self, event):
         if event.xdata is None or event.ydata is None:
             return
         i = int(round(event.ydata))
         j = int(round(event.xdata))
-        self.sim.toggle_sensor(i, j)
+        
+        if self.click_mode.get() == "sensor":
+            self.sim.toggle_sensor(i, j)
+            self.update_sensor_panel()
+        elif self.click_mode.get() == "insulator":
+            self.sim.toggle_insulator(i, j)
+
         self.update_heatmap()
-        self.update_sensor_panel()
+        
 
     def on_checkbox_toggle(self):
         if self.run_checkbox_var.get():
@@ -331,7 +371,7 @@ class HeatmapGUI:
             print("Invalid iteration values")
             return
         self.current_iter = 0
-        
+
         self.is_sim_running = True
         self.step_simulation()
 
